@@ -16,6 +16,15 @@ pub struct SubfolderItem {
     pub preview_files: Vec<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct FileItem {
+    pub name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub extension: String,
+    pub is_image: bool,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct FolderInfo {
     pub name: String,
@@ -25,6 +34,7 @@ pub struct FolderInfo {
     pub total_size_bytes: u64,
     pub sample_files: Vec<String>,
     pub subfolders: Vec<SubfolderItem>,
+    pub files: Vec<FileItem>,
 }
 
 #[tauri::command]
@@ -84,45 +94,67 @@ fn inspect_folder(path: String) -> Result<FolderInfo, String> {
     let mut total_size_bytes = 0u64;
     let mut sample_files = Vec::new();
     let mut subfolders = Vec::new();
+    let mut files = Vec::new();
 
     if let Ok(entries) = fs::read_dir(folder_path) {
         for entry in entries.flatten() {
-            let file_type = entry.file_type();
-            if let Ok(ft) = file_type {
-                if ft.is_file() {
-                    total_files += 1;
-                    if let Ok(meta) = entry.metadata() {
-                        total_size_bytes += meta.len();
-                    }
-                    if sample_files.len() < 8 {
-                        sample_files.push(entry.file_name().to_string_lossy().to_string());
-                    }
-                } else if ft.is_dir() {
-                    total_folders += 1;
-                    let sub_path = entry.path();
-                    let sub_name = entry.file_name().to_string_lossy().to_string();
-                    let mut item_count = 0;
-                    let mut previews = Vec::new();
-                    if let Ok(sub_entries) = fs::read_dir(&sub_path) {
-                        for sub_e in sub_entries.flatten() {
-                            item_count += 1;
-                            if previews.len() < 3 {
-                                previews.push(sub_e.file_name().to_string_lossy().to_string());
-                            }
+            let entry_path = entry.path();
+            let is_file = entry_path.is_file();
+            let is_dir = entry_path.is_dir();
+
+            if is_file {
+                total_files += 1;
+                let file_name = entry.file_name().to_string_lossy().to_string();
+                let mut size_bytes = 0u64;
+                if let Ok(meta) = entry.metadata() {
+                    size_bytes = meta.len();
+                    total_size_bytes += size_bytes;
+                }
+                if sample_files.len() < 8 {
+                    sample_files.push(file_name.clone());
+                }
+                let ext = entry_path
+                    .extension()
+                    .map(|e| e.to_string_lossy().to_string().to_lowercase())
+                    .unwrap_or_default();
+
+                let is_image = matches!(
+                    ext.as_str(),
+                    "jpg" | "jpeg" | "png" | "gif" | "webp" | "svg" | "bmp" | "ico"
+                );
+
+                files.push(FileItem {
+                    name: file_name,
+                    path: entry_path.to_string_lossy().to_string(),
+                    size_bytes,
+                    extension: ext,
+                    is_image,
+                });
+            } else if is_dir {
+                total_folders += 1;
+                let sub_name = entry.file_name().to_string_lossy().to_string();
+                let mut item_count = 0;
+                let mut previews = Vec::new();
+                if let Ok(sub_entries) = fs::read_dir(&entry_path) {
+                    for sub_e in sub_entries.flatten() {
+                        item_count += 1;
+                        if previews.len() < 3 {
+                            previews.push(sub_e.file_name().to_string_lossy().to_string());
                         }
                     }
-                    subfolders.push(SubfolderItem {
-                        name: sub_name,
-                        path: sub_path.to_string_lossy().to_string(),
-                        item_count,
-                        preview_files: previews,
-                    });
                 }
+                subfolders.push(SubfolderItem {
+                    name: sub_name,
+                    path: entry_path.to_string_lossy().to_string(),
+                    item_count,
+                    preview_files: previews,
+                });
             }
         }
     }
 
     subfolders.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
 
     Ok(FolderInfo {
         name: folder_name,
@@ -132,6 +164,7 @@ fn inspect_folder(path: String) -> Result<FolderInfo, String> {
         total_size_bytes,
         sample_files,
         subfolders,
+        files,
     })
 }
 
